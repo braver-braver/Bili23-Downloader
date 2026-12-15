@@ -34,6 +34,8 @@
 
 <p align="center"><img src="https://bili23.scott-sloan.cn/main_interface_cn.png" alt="程序截图" style="width: 80%;"></p>
 
+> 本分支另提供 [nsh 課程下載器與 macOS 驗收指南](nsh-course/README.md)。原版 Bili23 可照常使用。
+
 ## ⚡ 程序特性
 
 | 特性 | 详细说明 |

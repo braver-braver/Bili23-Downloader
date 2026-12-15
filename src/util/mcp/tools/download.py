@@ -10,14 +10,16 @@ from ...common.signal_bus import signal_bus
 from ..invoke import call_in_main_thread
 
 from . import text_result, error_result
-from .parse import get_parse_interface, build_item_index, _media_info_error
+from .parse import get_parse_interface, build_item_index, _media_info_error, parse_revision
 
 from threading import Event, Lock
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
 MAX_EPISODES_PER_CALL = 200
+STALE_PARSE = "The parse list changed. Parse the course link again before submitting."
 
 def _fold(value: str) -> str:
     # 模型不会严格照抄枚举值的写法（hi_res / Hi-Res / HIRES 都会出现），
@@ -220,7 +222,11 @@ def _embed_conflict(options: dict):
 
     return None
 
-def _collect_episode_info(episode_ids: list):
+def _current_parse_matches(revision: str) -> bool:
+    interface = get_parse_interface()
+    return interface is not None and parse_revision(interface.parse_list.get_all_items()) == revision
+
+def _collect_episode_info(episode_ids: list, revision: str | None = None):
     """
     按 episode_id 从解析树取出条目数据
 
@@ -234,7 +240,11 @@ def _collect_episode_info(episode_ids: list):
         return None, [], []
 
     # 必须与 parse 侧用同一套编号，否则模型拿到的 id 在这里对不上号
-    index = build_item_index(interface.parse_list.get_all_items())
+    items = interface.parse_list.get_all_items()
+    if revision is not None and parse_revision(items) != revision:
+        return None, [], [], []
+
+    index = build_item_index(items)
 
     found = []
     found_ids = []
@@ -318,6 +328,14 @@ def _create_download_locked(arguments: dict) -> dict:
             f"Too many episodes in one call ({len(episode_ids)}); the limit is {MAX_EPISODES_PER_CALL}."
         )
 
+    revision = arguments.get("parse_revision")
+    if revision is not None and (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision)):
+        return error_result("Invalid parse_revision.")
+
+    course_preset = arguments.get("course_preset", False)
+    if not isinstance(course_preset, bool) or (course_preset and revision is None):
+        return error_result("The course preset requires parse_revision.")
+
     options, option_error = _normalize_options(arguments.get("options"))
 
     if option_error:
@@ -331,11 +349,11 @@ def _create_download_locked(arguments: dict) -> dict:
     # 先校验 id 再看媒体信息：传错 id 却收到"媒体信息不可用"会把模型引向
     # 完全无关的方向，它会去重新解析而不是纠正 id
     found, found_ids, missing, needs_reparse = call_in_main_thread(
-        _collect_episode_info, episode_ids, timeout = 15.0
+        _collect_episode_info, episode_ids, revision, timeout = 15.0
     )
 
     if found is None:
-        return error_result("The parse list is unavailable. Call parse_url first.")
+        return error_result(STALE_PARSE if revision is not None else "The parse list is unavailable. Call parse_url first.")
 
     if not found:
         detail = []
@@ -361,6 +379,10 @@ def _create_download_locked(arguments: dict) -> dict:
     # 那边的 ALWAYS_ASK 会弹窗并无限等待用户点击，而这条链路上没有人在看着。
     # 显式指定后，即便预检与实际创建之间又有任务入库，也不会弹窗
     options = dict(options or {})
+    if course_preset:
+        options.update(
+            course_preset = True, merge_video_audio = True, keep_original_files = False,
+        )
     options["duplicate_resolution"] = (
         DuplicateDownloadResolution.CONTINUE if redownload else DuplicateDownloadResolution.SKIP
     )
@@ -394,6 +416,9 @@ def _create_download_locked(arguments: dict) -> dict:
     def start():
         from PySide6.QtCore import QTimer
 
+        if revision is not None and not _current_parse_matches(revision):
+            return False
+
         # 界面上的"已下载"角标。放在这里而不是校验阶段：校验之后仍可能因为
         # 媒体信息缺失而不创建任何任务，那时标记就是假的。
         #
@@ -416,10 +441,13 @@ def _create_download_locked(arguments: dict) -> dict:
         if interface is not None:
             QTimer.singleShot(0, interface.parse_list.update_check_state)
 
+        return True
+
     call_in_main_thread(signal_bus.download.add_to_downloading_list.connect, on_added, timeout = 5.0)
 
     try:
-        call_in_main_thread(start, timeout = 10.0)
+        if call_in_main_thread(start, timeout = 10.0) is False:
+            return error_result(STALE_PARSE)
 
         # 任务创建跑在线程池上，还可能被重复下载确认对话框挡住，因此给足时间
         finished = done.wait(60.0)
@@ -585,8 +613,8 @@ def register(registry):
             "Create download tasks for episodes currently in the parse list. Call parse_url "
             "first, then pass the episode_id values you want. Anything left out of 'options' "
             "follows the user's own settings, and 'options' applies only to the tasks created "
-            "by this call. The output folder and file naming are always the user's and cannot "
-            "be changed here. Episodes that were already downloaded are skipped unless "
+            "by this call. The output folder follows the user's settings; the optional course "
+            "preset uses lesson titles instead of the configured naming rule. Episodes that were already downloaded are skipped unless "
             "redownload is set."
         ),
         input_schema = {
@@ -598,6 +626,14 @@ def register(registry):
                     "description": "episode_id values from parse_url or get_episodes.",
                     "minItems": 1,
                     "maxItems": MAX_EPISODES_PER_CALL,
+                },
+                "parse_revision": {
+                    "type": "string",
+                    "description": "Optional revision from parse_url; rejects stale episode IDs.",
+                },
+                "course_preset": {
+                    "type": "boolean",
+                    "description": "Use the lesson title as the filename and merge audio/video. Requires parse_revision.",
                 },
                 "options": {
                     "type": "object",

@@ -197,6 +197,9 @@ class TaskManager:
         if rule is None:
             rule = formatter.get_rule_from_config(type_id)
 
+        if pick_option(options, "course_preset", False):
+            rule_id, rule = None, "{leaf_title}"
+
         task_info.Naming.rule_id = rule_id
         task_info.Naming.rule = rule
         task_info.Naming.type_id = int(type_id) if type_id is not None else None

@@ -1,0 +1,12 @@
+{
+  "name": "Bili23 課程下載器",
+  "id": "io.github.braverbraver.bili23.course",
+  "version": "0.1.0",
+  "build": 1,
+  "appearance": "light",
+  "capabilities": {
+    "network": {
+      "http": [{"host": "127.0.0.1", "schemes": ["http"], "port": 23330, "paths": ["/mcp"], "methods": ["POST"]}]
+    }
+  }
+}

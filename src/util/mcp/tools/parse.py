@@ -1,9 +1,11 @@
 from ...common.data import url_patterns
+from ...common._json import dumps_bytes
 
 from ..invoke import call_in_main_thread
 
 from . import text_result, error_result
 
+from hashlib import sha256
 from threading import Event, Lock
 import logging
 
@@ -38,6 +40,15 @@ def build_item_index(items) -> dict:
     编号自然跟着换，与"id 指向当前列表"的语义一致。
     """
     return {str(position): item for position, item in enumerate(items, 1)}
+
+def parse_revision(items) -> str:
+    """Fingerprint the ordered media identities behind the MCP positional IDs."""
+    return sha256(dumps_bytes([
+        [item.episode_id, item.bvid, item.aid, item.cid, item.sid, item.ep_id,
+         item.section_id, item.course_id, item.lesson_id, item.item_id,
+         item.attribute, item.url, item.title]
+        for item in items
+    ])).hexdigest()
 
 def _episode_to_dict(item_id: str, item, is_link_target: bool = False) -> dict:
     from ...parse.episode.tree import Attribute
@@ -150,6 +161,7 @@ def _collect_episodes(limit: int):
     result = {
         "total": len(items),
         "returned": len(episodes),
+        "parse_revision": parse_revision(items),
     }
 
     if link_target_id is not None:
