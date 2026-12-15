@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+case "${1:-}" in
+  -h|--help)
+    printf '用法：%s [--setup]\n預設啟動 nsh 視窗及背景引擎；--setup 開啟舊版設定和登入。\n' "$0"
+    exit 0
+    ;;
+  ""|--setup) ;;
+  *) printf '未知參數：%s\n' "$1" >&2; exit 2 ;;
+esac
+command -v uv >/dev/null || { printf '找不到 uv，請先安裝 uv。\n' >&2; exit 1; }
+if [[ "${1:-}" != --setup ]]; then
+  command -v nsh >/dev/null || { printf '找不到 nsh，請先安裝 NSH v0.9.0。\n' >&2; exit 1; }
+fi
+cd -- "$root"
+exec uv run --locked --python 3.12 --no-active python scripts/course_desktop.py "$@"

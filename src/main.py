@@ -374,8 +374,10 @@ class Application(QApplication):
     # 网络栈在后台线程预热完成后发出，用于把后续的登录态初始化切回 GUI 线程
     network_ready = Signal()
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, course_token=None, **kwargs):
         super().__init__(*args, **kwargs)
+
+        self.course_token = course_token
 
         self.window = None
         self.instance_server: QLocalServer = None
@@ -383,7 +385,7 @@ class Application(QApplication):
         self.app_mutex_handle = None
 
         # 由 MCP 桥接脚本拉起时只需确认进程存在，不要抢用户的焦点
-        self.ensure_running_mode = ENSURE_RUNNING_FLAG in sys.argv
+        self.ensure_running_mode = ENSURE_RUNNING_FLAG in sys.argv or bool(course_token)
 
         self.aboutToQuit.connect(self.cleanup_instance_state)
         self.network_ready.connect(self.init_auth_info)
@@ -478,6 +480,9 @@ class Application(QApplication):
         return True
 
     def activate_existing_instance(self):
+        if self.course_token:
+            return
+
         if self.window is None:
             self.pending_instance_activation = True
             return
@@ -589,7 +594,8 @@ class Application(QApplication):
         # 网络栈预热与登录态初始化都放到首屏之后，避免阻塞窗口展示
         self.warmup_network_stack()
 
-        self.start_mcp_server()
+        if not self.course_token:
+            self.start_mcp_server()
 
     def start_mcp_server(self):
         # 默认关闭，未启用时连模块都不导入 —— http.server 与整条解析、下载链路
@@ -696,6 +702,12 @@ def flush_clipboard():
         logger.warning("刷新剪贴板失败，HRESULT = 0x%08X", hr & 0xFFFFFFFF)
 
 def _main():
+    course_mode = "--course-engine" in sys.argv
+    course_token = os.environ.pop("BILI23_COURSE_SESSION_TOKEN", "") if course_mode else None
+    if course_mode and (not course_token or not config.get(config.accepted_terms)):
+        logger.error("請先執行 ./scripts/bili23-course --setup，完成首次設定，再由啟動器開啟課程介面。")
+        shutdown_process(2)
+
     scaling_value = config.get(config.display_scaling).value
 
     if scaling_value != "Auto":
@@ -725,12 +737,12 @@ def _main():
     #
     # --ensure-running（见 Application.ensure_running_mode）与 --self-check 是本程序自己的开关，
     # 不传给 Qt，避免它对未知参数发出警告
-    app_args = [arg for arg in sys.argv if arg not in (ENSURE_RUNNING_FLAG, "--self-check")]
+    app_args = [arg for arg in sys.argv if arg not in (ENSURE_RUNNING_FLAG, "--self-check", "--course-engine")]
 
     if qt_win7_compatible and not any(arg == "-platform" or arg.startswith("-platform=") for arg in app_args):
         app_args.extend(["-platform", "windows:nodirectwrite"])
 
-    app = Application(app_args)
+    app = Application(app_args, course_token = course_token)
     app.setup_app()
 
     # 三个平台的启动器都是 import main 后调用 _main()，不以 __main__ 运行本文件，
@@ -740,8 +752,27 @@ def _main():
 
     from gui.interface.main_window import MainWindow
 
-    app.window = MainWindow()
+    app.window = MainWindow(course_mode = course_mode)
     app.process_pending_instance_activation()
+
+    if course_mode:
+        import signal
+
+        stop_requested = threading.Event()
+
+        def request_stop(_signum, _frame):
+            stop_requested.set()
+
+        def check_for_stop():
+            if stop_requested.is_set():
+                stop_timer.stop()
+                app.window.request_exit()
+
+        signal.signal(signal.SIGTERM, request_stop)
+        signal.signal(signal.SIGINT, request_stop)
+        stop_timer = QTimer(app)
+        stop_timer.timeout.connect(check_for_stop)
+        stop_timer.start(100)
 
     QTimer.singleShot(0, app.bootstrap_startup_tasks)
 

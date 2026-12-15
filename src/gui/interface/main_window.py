@@ -32,8 +32,10 @@ def system_theme_listener_supported() -> bool:
     return not darkdetect.listener.__module__.endswith("._dummy")
 
 class MainWindow(MSFluentWindow):
-    def __init__(self):
+    def __init__(self, *, course_mode=False):
         super().__init__()
+
+        self.course_mode = course_mode
 
         self.resize(950, 600)
         self.setMinimumSize(950, 600)
@@ -56,9 +58,10 @@ class MainWindow(MSFluentWindow):
 
         self.init_UI()
 
-        self.apply_window_state(show = not config.get(config.silent_start))
+        show_window = not course_mode and not config.get(config.silent_start)
+        self.apply_window_state(show = show_window)
 
-        if not config.get(config.silent_start):
+        if show_window:
             # 窗口要等事件循环转起来才真正上屏，激活推迟到下一轮。静默启动时不抢焦点
             QTimer.singleShot(0, activate_app)
 
@@ -141,7 +144,8 @@ class MainWindow(MSFluentWindow):
         self._addSubInterface(self.download_interface)
 
         self.system_tray_icon = SystemTrayIcon(self)
-        self.system_tray_icon.show()
+        if not self.course_mode:
+            self.system_tray_icon.show()
 
         signal_bus.toast.sys_show.connect(self.system_tray_icon.show_message)
 
@@ -219,12 +223,31 @@ class MainWindow(MSFluentWindow):
         # 初始化完成，恢复鼠标指针
         QApplication.restoreOverrideCursor()
 
+        if self.course_mode:
+            self.start_course_session()
+            return
+
         if not config.get(config.accepted_terms):
             QTimer.singleShot(0, self.show_terms_of_use)
 
             return
 
         self.run_post_terms_checks()
+
+    def start_course_session(self):
+        from util.common.io.directory import Directory
+        from util.mcp.server import mcp_server_manager
+
+        app = QApplication.instance()
+        if runtime.ffmpeg.unavailable or not Directory.ensure_directory_accessible(config.get(config.download_path)):
+            logger.error("請安裝 FFmpeg 並用 ./scripts/bili23-course --setup 設定可寫入的下載目錄。")
+        elif mcp_server_manager.start(session_token = app.course_token):
+            signal_bus.emit_pending_signals()
+            return
+        else:
+            logger.error("無法啟動課程引擎的本機端點。")
+
+        QTimer.singleShot(0, self.request_exit)
 
     def closeEvent(self, e):
         from util.auth.user import user_manager
@@ -237,7 +260,8 @@ class MainWindow(MSFluentWindow):
             return
 
         # 必须赶在 hide 之前记录，隐藏后窗口的几何信息在部分平台上不再可靠
-        self.save_window_state()
+        if not self.course_mode:
+            self.save_window_state()
 
         # 隐藏窗口，给用户反馈正在关闭的状态，避免长时间无响应的感觉
         self.hide()

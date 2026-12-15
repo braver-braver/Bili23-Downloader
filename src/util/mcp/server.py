@@ -159,7 +159,7 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
         self._send_json(status, response)
 
     def _check_auth(self) -> bool:
-        expected = config.get(config.mcp_token)
+        expected = self.server.session_token or config.get(config.mcp_token)
 
         provided = self.headers.get("Authorization", "")
 
@@ -346,10 +346,11 @@ class MCPHTTPServer(ThreadingHTTPServer):
     # 显式声明：server_close() 必须阻塞到线程结束，不能提前放行
     block_on_close = True
 
-    def __init__(self, address, handler, dispatcher):
+    def __init__(self, address, handler, dispatcher, *, session_token=None):
         super().__init__(address, handler)
 
         self.dispatcher = dispatcher
+        self.session_token = session_token
 
 class MCPServerManager:
     """
@@ -370,25 +371,23 @@ class MCPServerManager:
     def running(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
 
-    def start(self) -> bool:
+    def start(self, *, session_token=None) -> bool:
         if self.running:
             return True
 
-        if not config.get(config.mcp_enabled):
+        if not session_token and not config.get(config.mcp_enabled):
             return False
 
         from .invoke import clear_shutdown
 
         clear_shutdown()
 
-        token = config.get(config.mcp_token)
-
-        if not token:
+        if not session_token and not config.get(config.mcp_token):
             token = generate_token()
 
             config.set(config.mcp_token, token)
 
-        port = config.get(config.mcp_port)
+        port = 23330 if session_token else config.get(config.mcp_port)
 
         from .tools import build_registry
 
@@ -396,7 +395,7 @@ class MCPServerManager:
 
         try:
             # 只绑环回地址，不监听 0.0.0.0
-            self.server = MCPHTTPServer(("127.0.0.1", port), MCPRequestHandler, dispatcher)
+            self.server = MCPHTTPServer(("127.0.0.1", port), MCPRequestHandler, dispatcher, session_token = session_token)
 
         except OSError as e:
             # 端口被占用不能拖垮程序启动，只记录并让设置界面显示出来

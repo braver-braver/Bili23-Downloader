@@ -1,6 +1,7 @@
 import { cleanup, List, mount, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Window } from "nsh/desktop";
+import process from "process";
 import { createClient, displayedEpisodes, MAX_BATCH, selectable, submitText, type Action, type Episode, type Parsed, type Queue, type Task } from "./client";
 
 const ink = "#18323c";
@@ -84,8 +85,8 @@ export function Workspace() {
     finally { busy.set(""); }
   }
 
-  function connect() {
-    const secret = token().trim();
+  const sessionToken = process.env.BILI23_COURSE_SESSION_TOKEN;
+  function connect(secret = sessionToken ?? token().trim()) {
     if (!secret || busy()) return;
     void run("連線中…", async () => {
       const api = createClient(secret);
@@ -95,6 +96,11 @@ export function Workspace() {
       account.set(state.logged_in && !state.session_expired ? "已登入 B 站" : "未登入或已過期；部分內容無法下載");
       await updateQueue(true);
     });
+  }
+
+  if (sessionToken) {
+    const start = setTimeout(() => connect(sessionToken), 0);
+    cleanup(() => clearTimeout(start));
   }
 
   function disconnect() {
@@ -181,7 +187,7 @@ export function Workspace() {
             <Pill primary={page() === "courses"} onPress={() => page.set("courses")}>選集</Pill>
             <Pill primary={page() === "queue"} onPress={showQueue}>下載佇列</Pill>
             <View class="flex-1" />
-            <Pill disabled={!!busy()} onPress={disconnect}>中斷連線</Pill>
+            <If when={!sessionToken}><Pill disabled={!!busy()} onPress={disconnect}>中斷連線</Pill></If>
           </View>
 
           <If when={page() === "courses"} else={
@@ -274,13 +280,18 @@ export function Workspace() {
         <Scroll class="flex-1">
           <View class="gap-4 p-6">
             <Text style={title}>連線到 Bili23</Text>
+            <If when={sessionToken} else={<>
             <Text style={hint}>先開啟此分支的 Bili23 引擎，在「設定 → 進階 → MCP 伺服器」啟用 MCP。連接埠使用 23330。</Text>
             <View class="flex-row gap-2 items-center">
               <Input testID="mcp-token" style={field} masked autoComplete="off" disabled={!!busy()} value={token()} placeholder="貼上 MCP 存取權杖"
-                onChange={({value}) => token.set(value)} onSubmit={connect} />
-              <Pill primary disabled={!token().trim() || !!busy()} onPress={connect}>連線</Pill>
+                onChange={({value}) => token.set(value)} onSubmit={() => connect()} />
+              <Pill primary disabled={!token().trim() || !!busy()} onPress={() => connect()}>連線</Pill>
             </View>
             <Text style={hint}>權杖僅保留於目前視窗，不寫入磁碟。登入、儲存位置和 FFmpeg 仍在原版設定。</Text>
+            </>}>
+              <Text style={hint}>使用這次啟動的本機引擎，不需要手動輸入權杖。</Text>
+              <Pill primary disabled={!!busy()} onPress={() => connect()}>重新連線</Pill>
+            </If>
           </View>
         </Scroll>
       </If>

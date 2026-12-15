@@ -11,4 +11,6 @@ for _ in {1..50}; do
   sleep 0.1
 done
 grep -q '^Ready$' "$log" || { cat "$log" >&2; exit 1; }
-nsh test . || { cat "$log" >&2; exit 1; }
+unset BILI23_COURSE_SESSION_TOKEN
+nsh test App.test.tsx || { cat "$log" >&2; exit 1; }
+BILI23_COURSE_SESSION_TOKEN=fixture-token nsh test Managed.test.tsx || { cat "$log" >&2; exit 1; }
