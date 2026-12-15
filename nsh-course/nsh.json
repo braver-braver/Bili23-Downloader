@@ -5,6 +5,7 @@
   "build": 1,
   "appearance": "light",
   "capabilities": {
+    "windows": {"kinds": ["normal"], "levels": ["normal"], "max": 1},
     "process": {"env": ["BILI23_COURSE_SESSION_TOKEN"]},
     "network": {
       "http": [{"host": "127.0.0.1", "schemes": ["http"], "port": 23330, "paths": ["/mcp"], "methods": ["POST"]}]

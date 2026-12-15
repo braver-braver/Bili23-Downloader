@@ -1,5 +1,6 @@
 """Exercise the real background engine behind the single launcher, with a fake NSH host."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -7,6 +8,14 @@ import subprocess
 import sys
 
 import pytest
+
+
+def test_explicit_capabilities_allow_one_normal_desktop_window():
+    # NSH's headless UI tests can render even when a real desktop would
+    # reject <Window>. Keep the shipped manifest's explicit grant covered.
+    manifest = Path(__file__).resolve().parents[1] / "nsh-course/nsh.json"
+    caps = json.loads(manifest.read_text(encoding="utf-8"))["capabilities"]
+    assert caps["windows"] == {"kinds": ["normal"], "levels": ["normal"], "max": 1}
 
 
 @pytest.mark.skipif(sys.platform != "linux" or not shutil.which("ffmpeg"), reason="requires Linux/offscreen Qt and FFmpeg")
