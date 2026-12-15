@@ -65,3 +65,7 @@ bash test.sh
 ```
 
 NSH 測試使用合成課程，另驗證啟動後能自動連線。Python 測試涵蓋本機引擎啟停、MCP 驗證、過期選集和檔名規則。macOS AppKit 視窗與真實 B 站登入、下載和 QuickTime 播放仍需實機驗收。
+
+## Rust 練習
+
+獨立的下載練習放在 [examples/](../examples/README.md)，不需要啟動 Bili23 或 nsh。
